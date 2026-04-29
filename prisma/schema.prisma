@@ -1,0 +1,84 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  users      User[]
+  candidates Candidate[]
+  jobs       Job[]
+  uploadJobs UploadJob[]
+}
+
+model User {
+  id       String @id @default(uuid())
+  email    String @unique
+  password String
+  tenantId String
+
+  organization Organization @relation(fields: [tenantId], references: [id])
+}
+
+model Candidate {
+  id              String   @id @default(uuid())
+  tenantId        String
+  name            String?
+  email           String?
+  resumeUrl       String?
+  resumeText      String?
+  resumeHash      String?
+  resumeEmbedding Json?
+  createdAt       DateTime @default(now())
+
+  organization Organization @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@unique([tenantId, email])
+  @@unique([tenantId, resumeHash])
+}
+
+model Job {
+  id              String   @id @default(uuid())
+  tenantId        String
+  title           String?
+  company         String?
+  descriptionText String
+  skills          Json?
+  minExperience   Int?
+  maxExperience   Int?
+  sourceUrl       String?
+  jobEmbedding    Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+}
+
+model UploadJob {
+  id          String   @id @default(uuid())
+  tenantId    String
+  status      String
+  total       Int      @default(0)
+  processed   Int      @default(0)
+  created     Int      @default(0)
+  duplicate   Int      @default(0)
+  skipped     Int      @default(0)
+  error       Int      @default(0)
+  currentFile String?
+  results     Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+}
