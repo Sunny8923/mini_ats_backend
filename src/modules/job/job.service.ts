@@ -8,10 +8,14 @@ import {
   requireString,
 } from "../../utils/apiResponse";
 import {
+  candidateMeetsJobExperienceYears,
+  candidateProfileTextLower,
   cosineSimilarity,
   extractTextFromDocumentFileData,
   generateEmbedding,
+  matchSkillsAgainstHaystack,
   normalizeSkills,
+  passesRequiredSkillsFilter,
   ResumeFileData,
   toEmbeddingArray,
 } from "../candidate/candidate.service";
@@ -39,6 +43,13 @@ function normalizeParsedSkills(skills?: string[] | string | null) {
   return normalized.length ? normalized : undefined;
 }
 
+function coerceJobExperienceYears(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.round(Math.min(80, Math.max(0, n)));
+}
+
 async function parseJobWithOpenAI(descriptionText: string): Promise<ParsedJob> {
   const prompt = `Extract job data from this job description and return STRICT JSON:
 {
@@ -52,11 +63,11 @@ async function parseJobWithOpenAI(descriptionText: string): Promise<ParsedJob> {
 Rules:
 - Return null for missing fields
 - Do not invent values
-- Skills should be concise normalized skill names
-- Experience values should be years
+- skills: at most 15 distinct must-have technical / professional keywords (short, normalized, e.g. "typescript", "kubernetes")
+- minExperience / maxExperience: total years required if stated (integers); null if not stated
 
 Job description:
-${descriptionText.slice(0, 12000)}`;
+${descriptionText.slice(0, 14000)}`;
 
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
@@ -139,13 +150,25 @@ export async function createJobFromDocument(file: ResumeFileData) {
     console.warn("OpenAI job parsing failed, saving raw job text");
   }
 
+  let minExp = coerceJobExperienceYears(parsed.minExperience);
+  let maxExp = coerceJobExperienceYears(parsed.maxExperience);
+  if (minExp !== undefined && maxExp !== undefined && minExp > maxExp) {
+    const t = minExp;
+    minExp = maxExp;
+    maxExp = t;
+  }
+
+  const skillsList = Array.isArray(parsed.skills)
+    ? parsed.skills.filter((s): s is string => typeof s === "string" && s.trim().length > 0).slice(0, 20)
+    : undefined;
+
   return createJobRecord({
     title: parsed.title || undefined,
     company: parsed.company || undefined,
     descriptionText,
-    skills: parsed.skills || undefined,
-    minExperience: parsed.minExperience || undefined,
-    maxExperience: parsed.maxExperience || undefined,
+    skills: skillsList,
+    minExperience: minExp,
+    maxExperience: maxExp,
   });
 }
 
@@ -196,12 +219,20 @@ export async function matchCandidatesForJob(
       const candidateEmbedding = toEmbeddingArray(candidate.resumeEmbedding);
       if (!candidateEmbedding.length) return [];
 
-      const resumeText = String(candidate.resumeText || "").toLowerCase();
-      const matchedSkills = requiredSkills.filter((skill) =>
-        resumeText.includes(skill),
-      );
-      const missingSkills = requiredSkills.filter(
-        (skill) => !matchedSkills.includes(skill),
+      if (
+        !candidateMeetsJobExperienceYears(
+          candidate.totalExperienceYears,
+          job.minExperience,
+          job.maxExperience,
+        )
+      ) {
+        return [];
+      }
+
+      const haystack = candidateProfileTextLower(candidate);
+      const { matchedSkills, missingSkills } = matchSkillsAgainstHaystack(
+        requiredSkills,
+        haystack,
       );
 
       return [{
@@ -209,6 +240,11 @@ export async function matchCandidatesForJob(
           id: candidate.id,
           name: candidate.name,
           email: candidate.email,
+          phone: candidate.phone,
+          currentCompany: candidate.currentCompany,
+          totalExperienceYears: candidate.totalExperienceYears,
+          currentDesignation: candidate.currentDesignation,
+          skills: candidate.skills,
           resumeUrl: candidate.resumeUrl,
           createdAt: candidate.createdAt,
         },
@@ -217,7 +253,9 @@ export async function matchCandidatesForJob(
         missingSkills,
       }];
     })
-    .filter((result) => !requiredSkills.length || result.matchedSkills.length)
+    .filter((result) =>
+      passesRequiredSkillsFilter(requiredSkills, result.matchedSkills.length),
+    )
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.min(Math.max(Number(options.topK) || 10, 1), 50));
 

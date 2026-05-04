@@ -13,7 +13,7 @@ function fileFilter(
 ) {
   const ext = path.extname(file.originalname).toLowerCase();
   if (!allowedExtensions.has(ext)) {
-    cb(new Error("Unsupported resume format. Use pdf/doc/docx/txt."));
+    cb(new Error("Unsupported document format. Use pdf/doc/docx/txt."));
     return;
   }
 

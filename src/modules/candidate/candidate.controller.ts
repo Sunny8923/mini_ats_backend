@@ -32,8 +32,11 @@ export const createCandidate = async (req: TenantRequest, res: Response) => {
 
 export const getCandidates = async (req: TenantRequest, res: Response) => {
   try {
-    const candidates = await candidateService.getCandidates();
-    return sendSuccess(res, candidates, "Candidates fetched");
+    const query = candidateService.parseCandidateListQuery(
+      req.query as Record<string, unknown>,
+    );
+    const result = await candidateService.getCandidates(query);
+    return sendSuccess(res, result, "Candidates fetched");
   } catch (error) {
     console.error("CANDIDATE_LIST_ERROR", error);
     return handleControllerError(

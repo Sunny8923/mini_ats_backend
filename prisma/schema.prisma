@@ -27,15 +27,30 @@ model User {
 }
 
 model Candidate {
-  id              String   @id @default(uuid())
-  tenantId        String
-  name            String?
-  email           String?
-  resumeUrl       String?
-  resumeText      String?
-  resumeHash      String?
-  resumeEmbedding Json?
-  createdAt       DateTime @default(now())
+  id                   String   @id @default(uuid())
+  tenantId             String
+  name                 String?
+  email                String?
+  phone                String?
+  currentCompany       String?
+  totalExperienceYears Float?
+  currentDesignation   String?
+  currentLocation      String?
+  currentSalary        String?
+  department           String?
+  expectedSalary       String?
+  qualification        String?
+  hometown             String?
+  industry             String?
+  noticePeriodDays     Int?
+  pincode              String?
+  preferredLocation    String?
+  skills               Json?
+  resumeUrl            String?
+  resumeText           String?
+  resumeHash           String?
+  resumeEmbedding      Json?
+  createdAt            DateTime @default(now())
 
   organization Organization @relation(fields: [tenantId], references: [id])
 

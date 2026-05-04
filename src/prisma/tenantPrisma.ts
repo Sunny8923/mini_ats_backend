@@ -29,6 +29,19 @@ export const tenantPrisma = {
       });
     },
 
+    count: async (args: any = {}) => {
+      const store = tenantContext.getStore();
+      if (!store) throw new Error("No tenant context");
+
+      return prisma.candidate.count({
+        ...args,
+        where: {
+          ...args.where,
+          tenantId: store.tenantId,
+        },
+      });
+    },
+
     create: async (args: any) => {
       const store = tenantContext.getStore();
       if (!store) throw new Error("No tenant context");

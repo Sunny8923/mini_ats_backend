@@ -53,11 +53,248 @@ export const createCandidate = async (data: {
       resumeText,
       resumeEmbedding,
     },
+    select: candidatePublicSelect,
   });
 };
 
-export const getCandidates = async () => {
-  return tenantPrisma.candidate.findMany();
+const MAX_LIST_SKILLS = 25;
+const MAX_SKILL_TOKEN_LEN = 80;
+
+export type CandidateListQuery = {
+  page: number;
+  limit: number;
+  location?: string;
+  hometown?: string;
+  pincode?: string;
+  minExperience?: number;
+  maxExperience?: number;
+  skills: string[];
+  industry?: string;
+  company?: string;
+  designation?: string;
+  department?: string;
+  qualification?: string;
+  search?: string;
+};
+
+export type CandidateListResponse = {
+  items: PublicCandidate[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+};
+
+function queryParamString(value: unknown, maxLen: number): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const raw = Array.isArray(value) ? value[0] : value;
+  const s = String(raw).trim();
+  if (!s) return undefined;
+  return s.length > maxLen ? s.slice(0, maxLen) : s;
+}
+
+function queryParamNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const raw = Array.isArray(value) ? value[0] : value;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return n;
+}
+
+function clampExperienceYears(n: number) {
+  return Math.min(55, Math.max(0, n));
+}
+
+function parseSkillsFromQuery(value: unknown): string[] {
+  const rawTokens: string[] = [];
+  const pushSplit = (chunk: string) => {
+    for (const piece of chunk.split(/[,;|]/)) {
+      const t = piece.trim().slice(0, MAX_SKILL_TOKEN_LEN);
+      if (t) rawTokens.push(t);
+    }
+  };
+  if (Array.isArray(value)) {
+    for (const v of value) pushSplit(String(v));
+  } else if (value !== undefined && value !== null && value !== "") {
+    pushSplit(String(value));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of rawTokens) {
+    const key = t.toLowerCase();
+    if (seen.has(key) || out.length >= MAX_LIST_SKILLS) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out;
+}
+
+/** Parse `GET /candidates` query string (pagination + filters). */
+export function parseCandidateListQuery(
+  query: Record<string, unknown>,
+): CandidateListQuery {
+  let page = Math.floor(Number(query.page ?? query.p) || 1);
+  let limit = Math.floor(Number(query.limit ?? query.pageSize ?? query.perPage) || 20);
+  if (!Number.isFinite(page) || page < 1) page = 1;
+  if (!Number.isFinite(limit) || limit < 1) limit = 20;
+  limit = Math.min(100, limit);
+
+  let minExperience = queryParamNumber(query.minExperience ?? query.minExp);
+  let maxExperience = queryParamNumber(query.maxExperience ?? query.maxExp);
+  if (minExperience !== undefined) minExperience = clampExperienceYears(minExperience);
+  if (maxExperience !== undefined) maxExperience = clampExperienceYears(maxExperience);
+  if (
+    minExperience !== undefined &&
+    maxExperience !== undefined &&
+    minExperience > maxExperience
+  ) {
+    const t = minExperience;
+    minExperience = maxExperience;
+    maxExperience = t;
+  }
+
+  return {
+    page,
+    limit,
+    location: queryParamString(query.location, 200),
+    hometown: queryParamString(query.hometown, 200),
+    pincode: queryParamString(query.pincode, 20),
+    minExperience,
+    maxExperience,
+    skills: parseSkillsFromQuery(query.skills ?? query.skill),
+    industry: queryParamString(query.industry, 120),
+    company: queryParamString(query.company ?? query.currentCompany, 200),
+    designation: queryParamString(
+      query.designation ?? query.currentDesignation,
+      200,
+    ),
+    department: queryParamString(query.department, 150),
+    qualification: queryParamString(query.qualification, 250),
+    search: queryParamString(query.search ?? query.q, 200),
+  };
+}
+
+function buildCandidateListWhere(
+  filters: CandidateListQuery,
+): Prisma.CandidateWhereInput {
+  const clauses: Prisma.CandidateWhereInput[] = [];
+
+  if (filters.search) {
+    const s = filters.search;
+    clauses.push({
+      OR: [
+        { name: { contains: s, mode: "insensitive" } },
+        { email: { contains: s, mode: "insensitive" } },
+        { phone: { contains: s, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (filters.location) {
+    const l = filters.location;
+    clauses.push({
+      OR: [
+        { currentLocation: { contains: l, mode: "insensitive" } },
+        { preferredLocation: { contains: l, mode: "insensitive" } },
+        { hometown: { contains: l, mode: "insensitive" } },
+        { pincode: { contains: l, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (filters.hometown) {
+    clauses.push({
+      hometown: { contains: filters.hometown, mode: "insensitive" },
+    });
+  }
+
+  if (filters.pincode) {
+    clauses.push({
+      pincode: { contains: filters.pincode, mode: "insensitive" },
+    });
+  }
+
+  if (filters.minExperience !== undefined || filters.maxExperience !== undefined) {
+    clauses.push({
+      totalExperienceYears: {
+        ...(filters.minExperience !== undefined ? { gte: filters.minExperience } : {}),
+        ...(filters.maxExperience !== undefined ? { lte: filters.maxExperience } : {}),
+      },
+    });
+  }
+
+  if (filters.industry) {
+    clauses.push({
+      industry: { contains: filters.industry, mode: "insensitive" },
+    });
+  }
+  if (filters.company) {
+    clauses.push({
+      currentCompany: { contains: filters.company, mode: "insensitive" },
+    });
+  }
+  if (filters.designation) {
+    clauses.push({
+      currentDesignation: { contains: filters.designation, mode: "insensitive" },
+    });
+  }
+  if (filters.department) {
+    clauses.push({
+      department: { contains: filters.department, mode: "insensitive" },
+    });
+  }
+  if (filters.qualification) {
+    clauses.push({
+      qualification: { contains: filters.qualification, mode: "insensitive" },
+    });
+  }
+
+  for (const skill of filters.skills) {
+    clauses.push({
+      OR: [
+        { resumeText: { contains: skill, mode: "insensitive" } },
+        { currentDesignation: { contains: skill, mode: "insensitive" } },
+        { qualification: { contains: skill, mode: "insensitive" } },
+        { department: { contains: skill, mode: "insensitive" } },
+        { industry: { contains: skill, mode: "insensitive" } },
+        { currentCompany: { contains: skill, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (!clauses.length) return {};
+  if (clauses.length === 1) return clauses[0]!;
+  return { AND: clauses };
+}
+
+export const getCandidates = async (
+  query: CandidateListQuery,
+): Promise<CandidateListResponse> => {
+  const where = buildCandidateListWhere(query);
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, items] = await Promise.all([
+    tenantPrisma.candidate.count({ where }),
+    tenantPrisma.candidate.findMany({
+      where,
+      select: candidatePublicSelect,
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  return {
+    items,
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+    },
+  };
 };
 
 function cleanResumeText(text: string) {
@@ -84,6 +321,140 @@ const EMBEDDING_MODEL =
 
 function normalizeEmail(email?: string | null) {
   return email?.trim().toLowerCase() || undefined;
+}
+
+/** Fields exposed on list/detail APIs (no resume body, embeddings, or hashes). */
+export const candidatePublicSelect = {
+  id: true,
+  name: true,
+  email: true,
+  phone: true,
+  currentCompany: true,
+  totalExperienceYears: true,
+  currentDesignation: true,
+  currentLocation: true,
+  currentSalary: true,
+  department: true,
+  expectedSalary: true,
+  qualification: true,
+  hometown: true,
+  industry: true,
+  noticePeriodDays: true,
+  pincode: true,
+  preferredLocation: true,
+  skills: true,
+  resumeUrl: true,
+  createdAt: true,
+} satisfies Prisma.CandidateSelect;
+
+export type PublicCandidate = Prisma.CandidateGetPayload<{
+  select: typeof candidatePublicSelect;
+}>;
+
+export type ParsedResumeFromAi = {
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  currentCompany?: string | null;
+  totalExperienceYears?: number | null;
+  currentDesignation?: string | null;
+  currentLocation?: string | null;
+  currentSalary?: string | null;
+  department?: string | null;
+  expectedSalary?: string | null;
+  qualification?: string | null;
+  hometown?: string | null;
+  industry?: string | null;
+  noticePeriodDays?: number | null;
+  pincode?: string | null;
+  preferredLocation?: string | null;
+  skills?: unknown;
+};
+
+function clampNumber(n: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, n));
+}
+
+function aiString(value: unknown, maxLength: number): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const s = String(value).trim();
+  if (!s) return undefined;
+  return s.length > maxLength ? s.slice(0, maxLength) : s;
+}
+
+function normalizeSkillsJson(value: unknown): Prisma.InputJsonValue | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    const out = value
+      .map((item) => String(item).trim())
+      .filter(Boolean)
+      .slice(0, 200);
+    return out.length ? out : undefined;
+  }
+  if (typeof value === "string") {
+    const parts = value
+      .split(/[,;|]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 200);
+    return parts.length ? parts : undefined;
+  }
+  return undefined;
+}
+
+function normalizeTotalExpYears(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const n =
+    typeof value === "number"
+      ? value
+      : Number(String(value).replace(/[^\d.]/g, ""));
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return clampNumber(n, 0, 55);
+}
+
+function normalizeNoticeDays(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const n =
+    typeof value === "number"
+      ? value
+      : parseInt(String(value).replace(/\D/g, "").slice(0, 4), 10);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.round(clampNumber(n, 0, 730));
+}
+
+function prismaDataFromParsedResume(parsed: ParsedResumeFromAi) {
+  return {
+    phone: aiString(parsed.phone, 40)?.replace(/\s+/g, " "),
+    currentCompany: aiString(parsed.currentCompany, 200),
+    totalExperienceYears: normalizeTotalExpYears(parsed.totalExperienceYears),
+    currentDesignation: aiString(parsed.currentDesignation, 200),
+    currentLocation: aiString(parsed.currentLocation, 200),
+    currentSalary: aiString(parsed.currentSalary, 120),
+    department: aiString(parsed.department, 150),
+    expectedSalary: aiString(parsed.expectedSalary, 120),
+    qualification: aiString(parsed.qualification, 500),
+    hometown: aiString(parsed.hometown, 200),
+    industry: aiString(parsed.industry, 200),
+    noticePeriodDays: normalizeNoticeDays(parsed.noticePeriodDays),
+    pincode: aiString(parsed.pincode, 20),
+    preferredLocation: aiString(parsed.preferredLocation, 300),
+    skills: normalizeSkillsJson(parsed.skills),
+  };
+}
+
+/** Lowercased text used for keyword / skill overlap (resume + structured skills). */
+export function candidateProfileTextLower(candidate: {
+  resumeText?: string | null;
+  skills?: Prisma.JsonValue | null;
+}): string {
+  const chunks: string[] = [String(candidate.resumeText || "")];
+  const raw = candidate.skills;
+  if (Array.isArray(raw)) {
+    for (const item of raw) chunks.push(String(item));
+  } else if (typeof raw === "string") {
+    chunks.push(raw);
+  }
+  return chunks.join(" ").toLowerCase();
 }
 
 export async function generateEmbedding(text: string) {
@@ -155,19 +526,39 @@ export async function extractTextFromDocumentFileData(file: ResumeFileData) {
   return text;
 }
 
-async function extractCandidateWithOpenAI(resumeText: string) {
-  const prompt = `Extract candidate data from this resume and return STRICT JSON:
+async function extractCandidateWithOpenAI(
+  resumeText: string,
+): Promise<ParsedResumeFromAi> {
+  const prompt = `Extract all candidate profile fields from this resume. Return STRICT JSON with exactly these keys (use null when unknown or not stated; use [] for skills only when truly no skills found):
 {
   "name": string | null,
-  "email": string | null
+  "email": string | null,
+  "phone": string | null,
+  "currentCompany": string | null,
+  "totalExperienceYears": number | null,
+  "currentDesignation": string | null,
+  "currentLocation": string | null,
+  "currentSalary": string | null,
+  "department": string | null,
+  "expectedSalary": string | null,
+  "qualification": string | null,
+  "hometown": string | null,
+  "industry": string | null,
+  "noticePeriodDays": number | null,
+  "pincode": string | null,
+  "preferredLocation": string | null,
+  "skills": string[]
 }
 
 Rules:
-- Return null for missing fields
-- Do not invent values
+- totalExperienceYears: total professional experience in years (number only, e.g. 4.5). null if unclear.
+- skills: technical and professional skills as a flat array of short strings (cap at 40 items). [] if none found.
+- noticePeriodDays: integer calendar days if stated (e.g. 60 for "2 months"); null if not stated.
+- Do not invent employers, numbers, or salaries; use null when absent.
+- Preserve salary wording when given (e.g. "12 LPA", "$80000").
 
 Resume:
-${resumeText.slice(0, 12000)}`;
+${resumeText.slice(0, 14000)}`;
 
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
@@ -177,14 +568,14 @@ ${resumeText.slice(0, 12000)}`;
       {
         role: "system",
         content:
-          "You are an expert resume parser. Return only valid structured JSON.",
+          "You are an expert resume parser. Return only valid JSON matching the user schema.",
       },
       { role: "user", content: prompt },
     ],
   });
 
   const raw = completion.choices[0]?.message?.content || "{}";
-  return JSON.parse(raw) as { name?: string | null; email?: string | null };
+  return JSON.parse(raw) as ParsedResumeFromAi;
 }
 
 export const createCandidateFromResume = async (file: Express.Multer.File) => {
@@ -240,7 +631,7 @@ export const createCandidateFromResumeFileData = async (
     }
   }
 
-  let parsed: { name?: string | null; email?: string | null } = {};
+  let parsed: ParsedResumeFromAi = {};
 
   try {
     parsed = await extractCandidateWithOpenAI(text);
@@ -260,9 +651,11 @@ export const createCandidateFromResumeFileData = async (
   }
 
   const resumeEmbedding = await generateEmbedding(text);
+  const profile = prismaDataFromParsedResume(parsed);
   const candidateData = {
-    name: parsed.name || undefined,
+    name: aiString(parsed.name, 150),
     email: candidateEmail,
+    ...profile,
     resumeUrl: file.resumeUrl || undefined,
     resumeText: text.slice(0, 15000),
     resumeHash: file.resumeHash,
@@ -271,6 +664,7 @@ export const createCandidateFromResumeFileData = async (
 
   const candidate = await candidateOps.create({
     data: candidateData,
+    select: candidatePublicSelect,
   });
 
   return { candidate, status: "created" as const };
@@ -316,10 +710,51 @@ export function cosineSimilarity(a: number[], b: number[]) {
 
 export function normalizeSkills(skills?: string[] | string) {
   if (!skills) return [];
-  const raw = Array.isArray(skills) ? skills : skills.split(",");
+  const raw = Array.isArray(skills) ? skills : String(skills).split(/[,;|]/);
   return raw
     .map((skill) => skill.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/** Unknown years do not fail the gate (embedding + skills still apply). */
+export function candidateMeetsJobExperienceYears(
+  totalExperienceYears: number | null | undefined,
+  jobMin: number | null | undefined,
+  jobMax: number | null | undefined,
+): boolean {
+  if (totalExperienceYears == null || !Number.isFinite(totalExperienceYears)) {
+    return true;
+  }
+  if (jobMin != null && totalExperienceYears < jobMin) return false;
+  if (jobMax != null && totalExperienceYears > jobMax) return false;
+  return true;
+}
+
+export function matchSkillsAgainstHaystack(
+  requiredSkills: string[],
+  haystack: string,
+): { matchedSkills: string[]; missingSkills: string[] } {
+  const matchedSkills = requiredSkills.filter((skill) => {
+    if (!skill) return false;
+    if (haystack.includes(skill)) return true;
+    const compact = skill.replace(/\s+/g, "");
+    return compact.length >= 2 && haystack.includes(compact);
+  });
+  const missingSkills = requiredSkills.filter((s) => !matchedSkills.includes(s));
+  return { matchedSkills, missingSkills };
+}
+
+/**
+ * When the JD lists skills: short lists require full coverage; long AI lists use majority overlap.
+ */
+export function passesRequiredSkillsFilter(
+  requiredSkills: string[],
+  matchedCount: number,
+): boolean {
+  if (!requiredSkills.length) return true;
+  if (requiredSkills.length <= 12) return matchedCount === requiredSkills.length;
+  const need = Math.ceil(requiredSkills.length * 0.6);
+  return matchedCount >= need;
 }
 
 export const matchCandidatesFromJobDescription = async (
@@ -336,7 +771,7 @@ export const matchCandidatesFromJobDescription = async (
     throw new Error("Unable to generate job description embedding");
   }
 
-  const requiredSkills = normalizeSkills(options.skills);
+  const requiredSkills = [...new Set(normalizeSkills(options.skills))];
   const candidates = await tenantPrisma.candidate.findMany();
   const candidatesWithEmbeddings = candidates.filter(
     (candidate: any) => toEmbeddingArray(candidate.resumeEmbedding).length,
@@ -347,12 +782,10 @@ export const matchCandidatesFromJobDescription = async (
       const candidateEmbedding = toEmbeddingArray(candidate.resumeEmbedding);
       if (!candidateEmbedding.length) return [];
 
-      const resumeText = String(candidate.resumeText || "").toLowerCase();
-      const matchedSkills = requiredSkills.filter((skill) =>
-        resumeText.includes(skill),
-      );
-      const missingSkills = requiredSkills.filter(
-        (skill) => !matchedSkills.includes(skill),
+      const haystack = candidateProfileTextLower(candidate);
+      const { matchedSkills, missingSkills } = matchSkillsAgainstHaystack(
+        requiredSkills,
+        haystack,
       );
 
       return [{
@@ -360,6 +793,11 @@ export const matchCandidatesFromJobDescription = async (
           id: candidate.id,
           name: candidate.name,
           email: candidate.email,
+          phone: candidate.phone,
+          currentCompany: candidate.currentCompany,
+          totalExperienceYears: candidate.totalExperienceYears,
+          currentDesignation: candidate.currentDesignation,
+          skills: candidate.skills,
           resumeUrl: candidate.resumeUrl,
           createdAt: candidate.createdAt,
         },
@@ -368,7 +806,9 @@ export const matchCandidatesFromJobDescription = async (
         missingSkills,
       }];
     })
-    .filter((result) => !requiredSkills.length || result.matchedSkills.length)
+    .filter((result) =>
+      passesRequiredSkillsFilter(requiredSkills, result.matchedSkills.length),
+    )
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.min(Math.max(Number(options.topK) || 10, 1), 50));
 
@@ -598,6 +1038,8 @@ export const createCandidatesFromCsv = async (file: Express.Multer.File) => {
         data: {
           name: mapped.name,
           email: mapped.email,
+          phone: mapped.phone,
+          totalExperienceYears: mapped.totalExperience,
           resumeText: profileText.slice(0, 15000),
           resumeEmbedding: resumeEmbedding as Prisma.InputJsonValue | undefined,
         },
