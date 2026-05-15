@@ -752,8 +752,11 @@ export function passesRequiredSkillsFilter(
   matchedCount: number,
 ): boolean {
   if (!requiredSkills.length) return true;
-  if (requiredSkills.length <= 12) return matchedCount === requiredSkills.length;
-  const need = Math.ceil(requiredSkills.length * 0.6);
+  // Requiring 100% overlap is too strict for real resumes/JDs (synonyms, phrasing, parser noise).
+  // Allow partial overlap with a practical floor so relevant profiles are not dropped.
+  if (requiredSkills.length <= 4) return matchedCount >= 1;
+  if (requiredSkills.length <= 10) return matchedCount >= Math.ceil(requiredSkills.length * 0.4);
+  const need = Math.ceil(requiredSkills.length * 0.5);
   return matchedCount >= need;
 }
 
@@ -780,13 +783,26 @@ export const matchCandidatesFromJobDescription = async (
   const ranked = candidates
     .flatMap((candidate: any) => {
       const candidateEmbedding = toEmbeddingArray(candidate.resumeEmbedding);
-      if (!candidateEmbedding.length) return [];
 
       const haystack = candidateProfileTextLower(candidate);
       const { matchedSkills, missingSkills } = matchSkillsAgainstHaystack(
         requiredSkills,
         haystack,
       );
+      const skillRatio = requiredSkills.length
+        ? matchedSkills.length / requiredSkills.length
+        : 0;
+      const embeddingScore = candidateEmbedding.length
+        ? cosineSimilarity(jdEmbedding, candidateEmbedding)
+        : undefined;
+      const score =
+        embeddingScore !== undefined
+          ? requiredSkills.length
+            ? embeddingScore * 0.75 + skillRatio * 0.25
+            : embeddingScore
+          : requiredSkills.length
+            ? skillRatio
+            : 0;
 
       return [{
         candidate: {
@@ -801,7 +817,7 @@ export const matchCandidatesFromJobDescription = async (
           resumeUrl: candidate.resumeUrl,
           createdAt: candidate.createdAt,
         },
-        score: cosineSimilarity(jdEmbedding, candidateEmbedding),
+        score,
         matchedSkills,
         missingSkills,
       }];

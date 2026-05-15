@@ -48,3 +48,25 @@ export const tenantMiddleware = (
     );
   }
 };
+
+/**
+ * Re-enters AsyncLocalStorage tenant scope.
+ * Useful for multipart routes where upstream middleware chains may lose ALS context.
+ */
+export const ensureTenantContext = (
+  req: TenantRequest,
+  res: Response,
+  next: NextFunction,
+) => {
+  if (!req.tenantId) {
+    return sendError(
+      res,
+      { code: "AUTH_REQUIRED", message: "Missing tenant context" },
+      401,
+    );
+  }
+
+  tenantContext.run({ tenantId: req.tenantId }, () => {
+    next();
+  });
+};

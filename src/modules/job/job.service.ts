@@ -217,7 +217,6 @@ export async function matchCandidatesForJob(
   const ranked = candidates
     .flatMap((candidate: any) => {
       const candidateEmbedding = toEmbeddingArray(candidate.resumeEmbedding);
-      if (!candidateEmbedding.length) return [];
 
       if (
         !candidateMeetsJobExperienceYears(
@@ -234,6 +233,20 @@ export async function matchCandidatesForJob(
         requiredSkills,
         haystack,
       );
+      const skillRatio = requiredSkills.length
+        ? matchedSkills.length / requiredSkills.length
+        : 0;
+      const embeddingScore = candidateEmbedding.length
+        ? cosineSimilarity(jobEmbedding, candidateEmbedding)
+        : undefined;
+      const score =
+        embeddingScore !== undefined
+          ? requiredSkills.length
+            ? embeddingScore * 0.75 + skillRatio * 0.25
+            : embeddingScore
+          : requiredSkills.length
+            ? skillRatio
+            : 0;
 
       return [{
         candidate: {
@@ -248,7 +261,7 @@ export async function matchCandidatesForJob(
           resumeUrl: candidate.resumeUrl,
           createdAt: candidate.createdAt,
         },
-        score: cosineSimilarity(jobEmbedding, candidateEmbedding),
+        score,
         matchedSkills,
         missingSkills,
       }];
