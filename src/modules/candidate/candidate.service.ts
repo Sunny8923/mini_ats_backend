@@ -297,6 +297,23 @@ export const getCandidates = async (
   };
 };
 
+export const deleteCandidate = async (id: string) => {
+  const candidateId = optionalString(id, "id", { maxLength: 64 });
+  if (!candidateId) {
+    throw new AppError(400, "VALIDATION_ERROR", "Candidate id is required");
+  }
+
+  const deleted = await tenantPrisma.candidate.delete({
+    where: { id: candidateId },
+  });
+
+  if (!deleted) {
+    throw new AppError(404, "CANDIDATE_NOT_FOUND", "Candidate not found");
+  }
+
+  return { id: deleted.id };
+};
+
 function cleanResumeText(text: string) {
   return text
     .replace(/\r/g, "")
@@ -1133,5 +1150,16 @@ export const createResumeUploadJob = async (
 export const getUploadJobById = async (jobId: string) => {
   return tenantPrisma.uploadJob.findUnique({
     where: { id: jobId },
+  });
+};
+
+/** Latest in-progress resume upload for the tenant (survives page navigation). */
+export const getActiveResumeUploadJob = async (tenantId: string) => {
+  return tenantPrisma.uploadJob.findFirst({
+    where: {
+      tenantId,
+      status: { in: ["queued", "processing"] },
+    },
+    orderBy: { createdAt: "desc" },
   });
 };

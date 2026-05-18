@@ -24,7 +24,9 @@ router.post(
   ensureTenantContext,
   candidateController.matchCandidatesWithJobDescription,
 );
+router.get("/upload/jobs/active", candidateController.getActiveUploadJob);
 router.get("/upload/jobs/:jobId", candidateController.getUploadJobStatus);
 router.get("/", candidateController.getCandidates);
+router.delete("/:id", candidateController.deleteCandidate);
 
 export default router;

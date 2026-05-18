@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { TenantRequest } from "../../middlewares/tenant.middleware";
 import * as candidateService from "./candidate.service";
+import { serializeUploadJob } from "./uploadJob.serializer";
 import {
   AppError,
   handleControllerError,
@@ -44,6 +45,23 @@ export const getCandidates = async (req: TenantRequest, res: Response) => {
       error,
       "CANDIDATE_LIST_FAILED",
       "Failed to fetch candidates",
+    );
+  }
+};
+
+export const deleteCandidate = async (req: TenantRequest, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    const result = await candidateService.deleteCandidate(id ?? "");
+    return sendSuccess(res, result, "Candidate deleted");
+  } catch (error) {
+    console.error("CANDIDATE_DELETE_ERROR", error);
+    return handleControllerError(
+      res,
+      error,
+      "CANDIDATE_DELETE_FAILED",
+      "Failed to delete candidate",
     );
   }
 };
@@ -159,7 +177,7 @@ export const getUploadJobStatus = async (req: TenantRequest, res: Response) => {
       );
     }
 
-    return sendSuccess(res, job, "Upload job fetched");
+    return sendSuccess(res, serializeUploadJob(job), "Upload job fetched");
   } catch (error) {
     console.error("UPLOAD_JOB_STATUS_ERROR", error);
     return handleControllerError(
@@ -167,6 +185,34 @@ export const getUploadJobStatus = async (req: TenantRequest, res: Response) => {
       error,
       "UPLOAD_JOB_STATUS_FAILED",
       "Failed to fetch upload job status",
+    );
+  }
+};
+
+export const getActiveUploadJob = async (req: TenantRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId;
+    if (!tenantId) {
+      return handleControllerError(
+        res,
+        new AppError(400, "TENANT_REQUIRED", "Tenant context required"),
+        "TENANT_REQUIRED",
+        "Tenant context required",
+      );
+    }
+
+    const job = await candidateService.getActiveResumeUploadJob(tenantId);
+    return sendSuccess(
+      res,
+      job ? serializeUploadJob(job) : null,
+      job ? "Active upload job fetched" : "No active upload job",
+    );
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "UPLOAD_JOB_ACTIVE_FAILED",
+      "Failed to fetch active upload job",
     );
   }
 };

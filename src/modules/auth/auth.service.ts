@@ -71,6 +71,7 @@ export const login = async (data: { email: string; password: string }) => {
     {
       userId: user.id,
       tenantId: user.tenantId,
+      email: user.email,
     },
     process.env.JWT_SECRET!,
     { expiresIn: "7d" },

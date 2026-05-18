@@ -54,6 +54,23 @@ export const tenantPrisma = {
         },
       });
     },
+
+    delete: async (args: { where: { id: string } }) => {
+      const store = tenantContext.getStore();
+      if (!store) throw new Error("No tenant context");
+
+      const existing = await prisma.candidate.findFirst({
+        where: {
+          ...args.where,
+          tenantId: store.tenantId,
+        },
+      });
+      if (!existing) return null;
+
+      return prisma.candidate.delete({
+        where: { id: existing.id },
+      });
+    },
   },
   job: {
     findFirst: async (args: any = {}) => {
