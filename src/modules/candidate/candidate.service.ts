@@ -5,10 +5,7 @@ import path from "path";
 import mammoth from "mammoth";
 import { parse } from "csv-parse/sync";
 import { openai } from "../../config/openai";
-import {
-  AppError,
-  optionalString,
-} from "../../utils/apiResponse";
+import { AppError, optionalString } from "../../utils/apiResponse";
 import {
   extractTextFromPdfWithVision,
   isVisionConfigured,
@@ -21,7 +18,9 @@ export const createCandidate = async (data: {
   resumeText?: string;
 }) => {
   const name = optionalString(data.name, "name", { maxLength: 150 });
-  const email = normalizeEmail(optionalString(data.email, "email", { maxLength: 255 }));
+  const email = normalizeEmail(
+    optionalString(data.email, "email", { maxLength: 255 }),
+  );
   const resumeText = optionalString(data.resumeText, "resumeText");
 
   if (email && !/\S+@\S+\.\S+/.test(email)) {
@@ -36,9 +35,15 @@ export const createCandidate = async (data: {
   }
 
   if (email) {
-    const existing = await tenantPrisma.candidate.findFirst({ where: { email } });
+    const existing = await tenantPrisma.candidate.findFirst({
+      where: { email },
+    });
     if (existing) {
-      throw new AppError(409, "DUPLICATE_CANDIDATE", "Candidate email already exists");
+      throw new AppError(
+        409,
+        "DUPLICATE_CANDIDATE",
+        "Candidate email already exists",
+      );
     }
   }
 
@@ -136,15 +141,19 @@ export function parseCandidateListQuery(
   query: Record<string, unknown>,
 ): CandidateListQuery {
   let page = Math.floor(Number(query.page ?? query.p) || 1);
-  let limit = Math.floor(Number(query.limit ?? query.pageSize ?? query.perPage) || 20);
+  let limit = Math.floor(
+    Number(query.limit ?? query.pageSize ?? query.perPage) || 20,
+  );
   if (!Number.isFinite(page) || page < 1) page = 1;
   if (!Number.isFinite(limit) || limit < 1) limit = 20;
   limit = Math.min(100, limit);
 
   let minExperience = queryParamNumber(query.minExperience ?? query.minExp);
   let maxExperience = queryParamNumber(query.maxExperience ?? query.maxExp);
-  if (minExperience !== undefined) minExperience = clampExperienceYears(minExperience);
-  if (maxExperience !== undefined) maxExperience = clampExperienceYears(maxExperience);
+  if (minExperience !== undefined)
+    minExperience = clampExperienceYears(minExperience);
+  if (maxExperience !== undefined)
+    maxExperience = clampExperienceYears(maxExperience);
   if (
     minExperience !== undefined &&
     maxExperience !== undefined &&
@@ -216,11 +225,18 @@ function buildCandidateListWhere(
     });
   }
 
-  if (filters.minExperience !== undefined || filters.maxExperience !== undefined) {
+  if (
+    filters.minExperience !== undefined ||
+    filters.maxExperience !== undefined
+  ) {
     clauses.push({
       totalExperienceYears: {
-        ...(filters.minExperience !== undefined ? { gte: filters.minExperience } : {}),
-        ...(filters.maxExperience !== undefined ? { lte: filters.maxExperience } : {}),
+        ...(filters.minExperience !== undefined
+          ? { gte: filters.minExperience }
+          : {}),
+        ...(filters.maxExperience !== undefined
+          ? { lte: filters.maxExperience }
+          : {}),
       },
     });
   }
@@ -237,7 +253,10 @@ function buildCandidateListWhere(
   }
   if (filters.designation) {
     clauses.push({
-      currentDesignation: { contains: filters.designation, mode: "insensitive" },
+      currentDesignation: {
+        contains: filters.designation,
+        mode: "insensitive",
+      },
     });
   }
   if (filters.department) {
@@ -399,7 +418,9 @@ function aiString(value: unknown, maxLength: number): string | undefined {
   return s.length > maxLength ? s.slice(0, maxLength) : s;
 }
 
-function normalizeSkillsJson(value: unknown): Prisma.InputJsonValue | undefined {
+function normalizeSkillsJson(
+  value: unknown,
+): Prisma.InputJsonValue | undefined {
   if (value === null || value === undefined) return undefined;
   if (Array.isArray(value)) {
     const out = value
@@ -490,7 +511,10 @@ export async function generateEmbedding(text: string) {
   }
 }
 
-async function parseResumeBuffer(file: { originalname: string; buffer: Buffer }) {
+async function parseResumeBuffer(file: {
+  originalname: string;
+  buffer: Buffer;
+}) {
   const ext = path.extname(file.originalname).toLowerCase();
 
   if (ext === ".pdf") {
@@ -597,7 +621,11 @@ ${resumeText.slice(0, 14000)}`;
 
 export const createCandidateFromResume = async (file: Express.Multer.File) => {
   return createCandidateFromResumeFileData(
-    { originalname: file.originalname, buffer: file.buffer, mimetype: file.mimetype },
+    {
+      originalname: file.originalname,
+      buffer: file.buffer,
+      mimetype: file.mimetype,
+    },
     undefined,
   );
 };
@@ -618,7 +646,8 @@ export const createCandidateFromResumeFileData = async (
     ? {
         findFirst: (args: any) =>
           tenantPrismaCandidateWithTenant(tenantId).findFirst(args),
-        create: (args: any) => tenantPrismaCandidateWithTenant(tenantId).create(args),
+        create: (args: any) =>
+          tenantPrismaCandidateWithTenant(tenantId).create(args),
       }
     : tenantPrisma.candidate;
 
@@ -728,9 +757,7 @@ export function cosineSimilarity(a: number[], b: number[]) {
 export function normalizeSkills(skills?: string[] | string) {
   if (!skills) return [];
   const raw = Array.isArray(skills) ? skills : String(skills).split(/[,;|]/);
-  return raw
-    .map((skill) => skill.trim().toLowerCase())
-    .filter(Boolean);
+  return raw.map((skill) => skill.trim().toLowerCase()).filter(Boolean);
 }
 
 /** Unknown years do not fail the gate (embedding + skills still apply). */
@@ -757,7 +784,9 @@ export function matchSkillsAgainstHaystack(
     const compact = skill.replace(/\s+/g, "");
     return compact.length >= 2 && haystack.includes(compact);
   });
-  const missingSkills = requiredSkills.filter((s) => !matchedSkills.includes(s));
+  const missingSkills = requiredSkills.filter(
+    (s) => !matchedSkills.includes(s),
+  );
   return { matchedSkills, missingSkills };
 }
 
@@ -772,7 +801,8 @@ export function passesRequiredSkillsFilter(
   // Requiring 100% overlap is too strict for real resumes/JDs (synonyms, phrasing, parser noise).
   // Allow partial overlap with a practical floor so relevant profiles are not dropped.
   if (requiredSkills.length <= 4) return matchedCount >= 1;
-  if (requiredSkills.length <= 10) return matchedCount >= Math.ceil(requiredSkills.length * 0.4);
+  if (requiredSkills.length <= 10)
+    return matchedCount >= Math.ceil(requiredSkills.length * 0.4);
   const need = Math.ceil(requiredSkills.length * 0.5);
   return matchedCount >= need;
 }
@@ -821,23 +851,25 @@ export const matchCandidatesFromJobDescription = async (
             ? skillRatio
             : 0;
 
-      return [{
-        candidate: {
-          id: candidate.id,
-          name: candidate.name,
-          email: candidate.email,
-          phone: candidate.phone,
-          currentCompany: candidate.currentCompany,
-          totalExperienceYears: candidate.totalExperienceYears,
-          currentDesignation: candidate.currentDesignation,
-          skills: candidate.skills,
-          resumeUrl: candidate.resumeUrl,
-          createdAt: candidate.createdAt,
+      return [
+        {
+          candidate: {
+            id: candidate.id,
+            name: candidate.name,
+            email: candidate.email,
+            phone: candidate.phone,
+            currentCompany: candidate.currentCompany,
+            totalExperienceYears: candidate.totalExperienceYears,
+            currentDesignation: candidate.currentDesignation,
+            skills: candidate.skills,
+            resumeUrl: candidate.resumeUrl,
+            createdAt: candidate.createdAt,
+          },
+          score,
+          matchedSkills,
+          missingSkills,
         },
-        score,
-        matchedSkills,
-        missingSkills,
-      }];
+      ];
     })
     .filter((result) =>
       passesRequiredSkillsFilter(requiredSkills, result.matchedSkills.length),
@@ -856,10 +888,20 @@ const FIELD_MAP: Record<string, string[]> = {
   name: ["name", "full_name", "candidate_name"],
   email: ["email", "email_id", "emailid"],
   phone: ["phone", "mobile", "contact", "phone_number"],
-  totalExperience: ["experience", "exp", "total_experience", "years_experience"],
+  totalExperience: [
+    "experience",
+    "exp",
+    "total_experience",
+    "years_experience",
+  ],
 };
 
-const STANDARD_CSV_FIELDS = ["name", "email", "phone", "totalExperience"] as const;
+const STANDARD_CSV_FIELDS = [
+  "name",
+  "email",
+  "phone",
+  "totalExperience",
+] as const;
 const headerMappingCache = new Map<string, Record<string, string>>();
 
 function normalizeHeaderKey(key: string) {
@@ -901,7 +943,10 @@ ${JSON.stringify(headers)}`;
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: "You map CSV headers to candidate fields." },
+          {
+            role: "system",
+            content: "You map CSV headers to candidate fields.",
+          },
           { role: "user", content: prompt },
         ],
       }),
@@ -944,7 +989,8 @@ function mapCsvRow(
         if (target === "name") mapped.name = value?.trim();
         if (target === "email") mapped.email = value?.trim();
         if (target === "phone") mapped.phone = value?.trim();
-        if (target === "totalExperience") mapped.totalExperience = value?.trim();
+        if (target === "totalExperience")
+          mapped.totalExperience = value?.trim();
         break;
       }
     }
@@ -968,7 +1014,8 @@ function mapCsvRow(
     mapped.totalExperience = String(row.totalExperience).trim();
   }
 
-  const normalizedPhone = mapped.phone?.replace(/\D/g, "").slice(-10) || undefined;
+  const normalizedPhone =
+    mapped.phone?.replace(/\D/g, "").slice(-10) || undefined;
   const totalExpNumber =
     mapped.totalExperience && !Number.isNaN(Number(mapped.totalExperience))
       ? Number(mapped.totalExperience)
@@ -1155,7 +1202,7 @@ export const getUploadJobById = async (jobId: string) => {
 
 /** Latest in-progress resume upload for the tenant (survives page navigation). */
 export const getActiveResumeUploadJob = async (tenantId: string) => {
-  return tenantPrisma.uploadJob.findFirst({
+  return tenantPrisma.uploadJob.findUnique({
     where: {
       tenantId,
       status: { in: ["queued", "processing"] },
