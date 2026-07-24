@@ -884,15 +884,102 @@ export const matchCandidatesFromJobDescription = async (
   };
 };
 
+/** CSV header aliases → Candidate model fields (deterministic, no AI required). */
 const FIELD_MAP: Record<string, string[]> = {
-  name: ["name", "full_name", "candidate_name"],
-  email: ["email", "email_id", "emailid"],
-  phone: ["phone", "mobile", "contact", "phone_number"],
+  name: ["name", "full_name", "candidate_name", "candidate", "fullname"],
+  email: ["email", "email_id", "emailid", "mail", "e_mail"],
+  phone: [
+    "phone",
+    "mobile",
+    "contact",
+    "phone_number",
+    "mobile_number",
+    "contact_number",
+    "cellphone",
+  ],
   totalExperience: [
     "experience",
     "exp",
     "total_experience",
     "years_experience",
+    "total_experience_years",
+    "experience_years",
+    "yrs_experience",
+    "work_experience",
+  ],
+  skills: [
+    "skills",
+    "skill",
+    "skill_set",
+    "skills_set",
+    "technical_skills",
+    "key_skills",
+    "primary_skills",
+    "tech_stack",
+  ],
+  currentLocation: [
+    "current_location",
+    "location",
+    "city",
+    "current_city",
+    "present_location",
+    "address",
+    "base_location",
+  ],
+  preferredLocation: [
+    "preferred_location",
+    "preferred_locations",
+    "pref_location",
+    "desired_location",
+    "relocation",
+  ],
+  hometown: ["hometown", "home_town", "native", "native_place", "home_city"],
+  pincode: ["pincode", "pin_code", "pin", "zip", "zipcode", "zip_code", "postal"],
+  currentCompany: [
+    "current_company",
+    "company",
+    "organization",
+    "organisation",
+    "employer",
+    "current_employer",
+  ],
+  currentDesignation: [
+    "current_designation",
+    "designation",
+    "title",
+    "job_title",
+    "role",
+    "current_role",
+    "position",
+  ],
+  department: ["department", "dept", "function", "team"],
+  industry: ["industry", "domain", "sector"],
+  qualification: [
+    "qualification",
+    "education",
+    "degree",
+    "highest_qualification",
+    "educational_qualification",
+  ],
+  currentSalary: [
+    "current_salary",
+    "salary",
+    "ctc",
+    "current_ctc",
+    "present_ctc",
+  ],
+  expectedSalary: [
+    "expected_salary",
+    "expected_ctc",
+    "exp_ctc",
+    "desired_salary",
+  ],
+  noticePeriodDays: [
+    "notice_period_days",
+    "notice_period",
+    "notice",
+    "notice_days",
+    "np",
   ],
 };
 
@@ -901,7 +988,43 @@ const STANDARD_CSV_FIELDS = [
   "email",
   "phone",
   "totalExperience",
+  "skills",
+  "currentLocation",
+  "preferredLocation",
+  "hometown",
+  "pincode",
+  "currentCompany",
+  "currentDesignation",
+  "department",
+  "industry",
+  "qualification",
+  "currentSalary",
+  "expectedSalary",
+  "noticePeriodDays",
 ] as const;
+
+type StandardCsvField = (typeof STANDARD_CSV_FIELDS)[number];
+
+type MappedCsvCandidate = {
+  name?: string;
+  email?: string;
+  phone?: string;
+  totalExperience?: number;
+  skills?: string[];
+  currentLocation?: string;
+  preferredLocation?: string;
+  hometown?: string;
+  pincode?: string;
+  currentCompany?: string;
+  currentDesignation?: string;
+  department?: string;
+  industry?: string;
+  qualification?: string;
+  currentSalary?: string;
+  expectedSalary?: string;
+  noticePeriodDays?: number;
+};
+
 const headerMappingCache = new Map<string, Record<string, string>>();
 
 function normalizeHeaderKey(key: string) {
@@ -924,15 +1047,39 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+function trimCell(value: unknown, maxLength = 500): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const s = String(value).trim();
+  if (!s) return undefined;
+  return s.length > maxLength ? s.slice(0, maxLength) : s;
+}
+
+/** Accepts "5", "5.5", "5 years", "5+", "5 yrs" etc. */
+function parseExperienceYears(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const direct = Number(raw);
+  if (Number.isFinite(direct)) return normalizeTotalExpYears(direct);
+  const match = String(raw).match(/(\d+(?:\.\d+)?)/);
+  if (!match) return undefined;
+  return normalizeTotalExpYears(Number(match[1]));
+}
+
+function parseSkillsFromCsvCell(raw?: string): string[] | undefined {
+  if (!raw) return undefined;
+  const skills = normalizeSkills(raw).slice(0, 80);
+  return skills.length ? skills : undefined;
+}
+
 async function getAiHeaderMapping(headers: string[]) {
   const cacheKey = generateHeaderKey(headers);
   const cached = headerMappingCache.get(cacheKey);
   if (cached) return cached;
 
   try {
-    const prompt = `Map CSV headers to these fields only: ${STANDARD_CSV_FIELDS.join(", ")}.
+    const prompt = `Map CSV headers to these candidate fields only: ${STANDARD_CSV_FIELDS.join(", ")}.
 Return STRICT JSON object where keys are original CSV headers and values are mapped fields.
-If a header does not map confidently, omit it.
+Use currentLocation for present city/location and preferredLocation for preferred/desired location.
+Map skill columns to skills. If a header does not map confidently, omit it.
 
 Headers:
 ${JSON.stringify(headers)}`;
@@ -945,7 +1092,8 @@ ${JSON.stringify(headers)}`;
         messages: [
           {
             role: "system",
-            content: "You map CSV headers to candidate fields.",
+            content:
+              "You map CSV headers to candidate profile fields for an ATS.",
           },
           { role: "user", content: prompt },
         ],
@@ -970,27 +1118,27 @@ ${JSON.stringify(headers)}`;
   }
 }
 
+function assignMappedField(
+  mapped: Record<string, string | undefined>,
+  target: string,
+  value: string | undefined,
+) {
+  if (!value || mapped[target]) return;
+  mapped[target] = value;
+}
+
 function mapCsvRow(
   row: Record<string, string>,
   aiMapping: Record<string, string> = {},
-) {
-  const mapped: {
-    name?: string;
-    email?: string;
-    phone?: string;
-    totalExperience?: string;
-  } = {};
+): MappedCsvCandidate {
+  const raw: Record<string, string | undefined> = {};
 
   // Deterministic alias-based mapping first.
   for (const [target, aliases] of Object.entries(FIELD_MAP)) {
     for (const [sourceKey, value] of Object.entries(row)) {
       const normalized = normalizeHeaderKey(sourceKey);
       if (aliases.includes(normalized)) {
-        if (target === "name") mapped.name = value?.trim();
-        if (target === "email") mapped.email = value?.trim();
-        if (target === "phone") mapped.phone = value?.trim();
-        if (target === "totalExperience")
-          mapped.totalExperience = value?.trim();
+        assignMappedField(raw, target, trimCell(value));
         break;
       }
     }
@@ -998,38 +1146,79 @@ function mapCsvRow(
 
   // AI mapping fills gaps for unpredictable client headers.
   for (const [sourceKey, value] of Object.entries(row)) {
-    const target = aiMapping[normalizeHeaderKey(sourceKey)];
-    if (target === "name" && !mapped.name) mapped.name = value?.trim();
-    if (target === "email" && !mapped.email) mapped.email = value?.trim();
-    if (target === "phone" && !mapped.phone) mapped.phone = value?.trim();
-    if (target === "totalExperience" && !mapped.totalExperience) {
-      mapped.totalExperience = value?.trim();
+    const target = aiMapping[normalizeHeaderKey(sourceKey)] as
+      | StandardCsvField
+      | undefined;
+    if (!target) continue;
+    assignMappedField(raw, target, trimCell(value));
+  }
+
+  // Exact header fallbacks (already-normalized column names).
+  for (const field of STANDARD_CSV_FIELDS) {
+    if (!raw[field] && row[field] != null) {
+      assignMappedField(raw, field, trimCell(row[field]));
     }
   }
 
-  if (!mapped.email && row.email) mapped.email = String(row.email).trim();
-  if (!mapped.name && row.name) mapped.name = String(row.name).trim();
-  if (!mapped.phone && row.phone) mapped.phone = String(row.phone).trim();
-  if (!mapped.totalExperience && row.totalExperience) {
-    mapped.totalExperience = String(row.totalExperience).trim();
-  }
-
-  const normalizedPhone =
-    mapped.phone?.replace(/\D/g, "").slice(-10) || undefined;
-  const totalExpNumber =
-    mapped.totalExperience && !Number.isNaN(Number(mapped.totalExperience))
-      ? Number(mapped.totalExperience)
-      : undefined;
+  const email = raw.email?.toLowerCase();
+  const skills = parseSkillsFromCsvCell(raw.skills);
 
   return {
-    name: mapped.name || undefined,
-    email:
-      mapped.email && /\S+@\S+\.\S+/.test(mapped.email)
-        ? mapped.email.toLowerCase()
-        : undefined,
-    phone: normalizedPhone,
-    totalExperience: totalExpNumber,
+    name: raw.name,
+    email: email && /\S+@\S+\.\S+/.test(email) ? email : undefined,
+    phone: raw.phone?.replace(/\D/g, "").slice(-10) || undefined,
+    totalExperience: parseExperienceYears(raw.totalExperience),
+    skills,
+    currentLocation: raw.currentLocation,
+    preferredLocation: raw.preferredLocation,
+    hometown: raw.hometown,
+    pincode: raw.pincode,
+    currentCompany: raw.currentCompany,
+    currentDesignation: raw.currentDesignation,
+    department: raw.department,
+    industry: raw.industry,
+    qualification: raw.qualification,
+    currentSalary: raw.currentSalary,
+    expectedSalary: raw.expectedSalary,
+    noticePeriodDays: normalizeNoticeDays(raw.noticePeriodDays),
   };
+}
+
+function buildCsvProfileText(
+  mapped: MappedCsvCandidate,
+  row: Record<string, string>,
+) {
+  const lines = [
+    mapped.name ? `Name: ${mapped.name}` : "",
+    mapped.email ? `Email: ${mapped.email}` : "",
+    mapped.phone ? `Phone: ${mapped.phone}` : "",
+    mapped.totalExperience !== undefined
+      ? `Experience: ${mapped.totalExperience} years`
+      : "",
+    mapped.skills?.length ? `Skills: ${mapped.skills.join(", ")}` : "",
+    mapped.currentLocation ? `Current location: ${mapped.currentLocation}` : "",
+    mapped.preferredLocation
+      ? `Preferred location: ${mapped.preferredLocation}`
+      : "",
+    mapped.hometown ? `Hometown: ${mapped.hometown}` : "",
+    mapped.pincode ? `Pincode: ${mapped.pincode}` : "",
+    mapped.currentCompany ? `Company: ${mapped.currentCompany}` : "",
+    mapped.currentDesignation
+      ? `Designation: ${mapped.currentDesignation}`
+      : "",
+    mapped.department ? `Department: ${mapped.department}` : "",
+    mapped.industry ? `Industry: ${mapped.industry}` : "",
+    mapped.qualification ? `Qualification: ${mapped.qualification}` : "",
+    mapped.currentSalary ? `Current salary: ${mapped.currentSalary}` : "",
+    mapped.expectedSalary ? `Expected salary: ${mapped.expectedSalary}` : "",
+    mapped.noticePeriodDays !== undefined
+      ? `Notice period: ${mapped.noticePeriodDays} days`
+      : "",
+    `Raw row: ${Object.entries(row)
+      .map(([key, value]) => `${key}: ${value}`)
+      .join("; ")}`,
+  ];
+  return lines.filter(Boolean).join("\n");
 }
 
 export const createCandidatesFromCsv = async (file: Express.Multer.File) => {
@@ -1099,19 +1288,7 @@ export const createCandidatesFromCsv = async (file: Express.Multer.File) => {
         continue;
       }
 
-      const profileText = [
-        mapped.name ? `Name: ${mapped.name}` : "",
-        mapped.email ? `Email: ${mapped.email}` : "",
-        mapped.phone ? `Phone: ${mapped.phone}` : "",
-        mapped.totalExperience !== undefined
-          ? `Experience: ${mapped.totalExperience} years`
-          : "",
-        `Raw row: ${Object.entries(row)
-          .map(([key, value]) => `${key}: ${value}`)
-          .join("; ")}`,
-      ]
-        .filter(Boolean)
-        .join("\n");
+      const profileText = buildCsvProfileText(mapped, row);
       const resumeEmbedding = await generateEmbedding(profileText);
 
       const created = await tenantPrisma.candidate.create({
@@ -1120,6 +1297,21 @@ export const createCandidatesFromCsv = async (file: Express.Multer.File) => {
           email: mapped.email,
           phone: mapped.phone,
           totalExperienceYears: mapped.totalExperience,
+          skills: mapped.skills
+            ? (mapped.skills as Prisma.InputJsonValue)
+            : undefined,
+          currentLocation: mapped.currentLocation,
+          preferredLocation: mapped.preferredLocation,
+          hometown: mapped.hometown,
+          pincode: mapped.pincode,
+          currentCompany: mapped.currentCompany,
+          currentDesignation: mapped.currentDesignation,
+          department: mapped.department,
+          industry: mapped.industry,
+          qualification: mapped.qualification,
+          currentSalary: mapped.currentSalary,
+          expectedSalary: mapped.expectedSalary,
+          noticePeriodDays: mapped.noticePeriodDays,
           resumeText: profileText.slice(0, 15000),
           resumeEmbedding: resumeEmbedding as Prisma.InputJsonValue | undefined,
         },
@@ -1132,6 +1324,8 @@ export const createCandidatesFromCsv = async (file: Express.Multer.File) => {
         email: created.email,
         phone: mapped.phone,
         totalExperience: mapped.totalExperience,
+        skillsCount: mapped.skills?.length ?? 0,
+        currentLocation: mapped.currentLocation,
       });
     } catch (error: any) {
       results.push({
